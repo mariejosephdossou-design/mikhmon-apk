@@ -17,26 +17,33 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Date;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PhpService extends Service {
     public static final int PORT = 8080;
     private static final String[] KEEP = {"config.php", "theme.php", "lang.php"};
-    private Process proc;
+    private volatile Process proc;
+    private volatile boolean stopping;
+    private final AtomicBoolean running = new AtomicBoolean(false);
     private WifiManager.MulticastLock lock;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         startForegroundCompat();
-        if (proc == null) {
+        stopping = false;
+        if (lock == null) {
             try {
                 WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
                 lock = wm.createMulticastLock("mikhmon");
                 lock.setReferenceCounted(false);
                 lock.acquire();
-            } catch (Exception ignored) { }
-            new Thread(this::runServer, "php-server").start();
+            } catch (Exception e) { log("MulticastLock: " + e); }
+        }
+        if (running.compareAndSet(false, true)) {
+            new Thread(this::supervise, "php-server").start();
         }
         return START_STICKY;
     }
@@ -60,39 +67,54 @@ public class PhpService extends Service {
         }
     }
 
-    private void runServer() {
+    /** Installe les fichiers, lance PHP et le relance s'il s'arrête de lui-même. */
+    private void supervise() {
         try {
             File www = new File(getFilesDir(), "www");
+            long t0 = System.currentTimeMillis();
             install(www);
+            log("Fichiers prêts (" + (System.currentTimeMillis() - t0) + " ms)");
             File tmp = new File(getFilesDir(), "tmp");
             tmp.mkdirs();
             String php = getApplicationInfo().nativeLibraryDir + "/libphp.so";
-            ProcessBuilder pb = new ProcessBuilder(php,
-                    "-d", "error_reporting=0", "-d", "display_errors=0",
-                    "-d", "session.save_path=" + tmp.getPath(),
-                    "-d", "sys_temp_dir=" + tmp.getPath(),
-                    "-d", "date.timezone=" + TimeZone.getDefault().getID(),
-                    "-S", "127.0.0.1:" + PORT, "-t", www.getPath());
-            pb.directory(www);
-            pb.environment().put("TMPDIR", tmp.getPath());
-            pb.environment().put("HOME", getFilesDir().getPath());
-            pb.environment().put("PHP_CLI_SERVER_WORKERS", "4");
-            pb.redirectErrorStream(true);
-            pb.redirectOutput(new File(getFilesDir(), "server.log"));
-            proc = pb.start();
-            proc.waitFor();
+            for (int essai = 1; essai <= 20 && !stopping; essai++) {
+                ProcessBuilder pb = new ProcessBuilder(php,
+                        "-d", "error_reporting=0", "-d", "display_errors=0",
+                        "-d", "session.save_path=" + tmp.getPath(),
+                        "-d", "sys_temp_dir=" + tmp.getPath(),
+                        "-d", "date.timezone=" + TimeZone.getDefault().getID(),
+                        "-S", "127.0.0.1:" + PORT, "-t", www.getPath());
+                pb.directory(www);
+                pb.environment().put("TMPDIR", tmp.getPath());
+                pb.environment().put("HOME", getFilesDir().getPath());
+                pb.redirectErrorStream(true);
+                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(new File(getFilesDir(), "server.log")));
+                log("Lancement de PHP (essai " + essai + ")");
+                proc = pb.start();
+                int code = proc.waitFor();
+                log("PHP arrêté, code " + code);
+                if (stopping) break;
+                Thread.sleep(1000);
+            }
         } catch (Exception e) {
-            try (OutputStream o = new FileOutputStream(new File(getFilesDir(), "server.log"), true)) {
-                o.write(("ERREUR: " + e + "\n").getBytes());
-            } catch (IOException ignored) { }
+            log("ERREUR: " + e);
+        } finally {
+            running.set(false);
         }
     }
 
-    /** Copie les fichiers web depuis l'APK (à la première exécution et à chaque mise à jour). */
+    private void log(String m) {
+        try (OutputStream o = new FileOutputStream(new File(getFilesDir(), "app.log"), true)) {
+            o.write((new Date() + "  " + m + "\n").getBytes());
+        } catch (IOException ignored) { }
+    }
+
+    /** Copie les fichiers web depuis l'APK (première exécution et à chaque mise à jour). */
     private void install(File www) throws IOException {
         File stamp = new File(getFilesDir(), ".version");
         String v = String.valueOf(BuildConfigHolder.versionCode(this));
         if (www.exists() && stamp.exists() && v.equals(readAll(stamp).trim())) return;
+        log("Installation des fichiers (version " + v + ")…");
         File keepDir = new File(getFilesDir(), "keep");
         deleteRec(keepDir);
         keepDir.mkdirs();
@@ -152,15 +174,22 @@ public class PhpService extends Service {
         f.delete();
     }
 
-    public static String lastLog(android.content.Context c) {
+    private static String tail(java.io.File f, int n) {
         try {
-            String s = readAll(new File(c.getFilesDir(), "server.log"));
-            return s.length() > 600 ? s.substring(s.length() - 600) : s;
-        } catch (Exception e) { return "(pas de journal)"; }
+            String s = readAll(f);
+            return s.length() > n ? s.substring(s.length() - n) : s;
+        } catch (Exception e) { return "(vide)"; }
+    }
+
+    public static String lastLog(android.content.Context c) {
+        return "-- application --\n" + tail(new File(c.getFilesDir(), "app.log"), 900)
+                + "\n-- serveur PHP --\n" + tail(new File(c.getFilesDir(), "server.log"), 900);
     }
 
     @Override public void onDestroy() {
-        if (proc != null) proc.destroy();
+        stopping = true;
+        Process p = proc;
+        if (p != null) p.destroy();
         if (lock != null && lock.isHeld()) lock.release();
         super.onDestroy();
     }

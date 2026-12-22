@@ -5,7 +5,10 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -16,8 +19,10 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 
 public class MainActivity extends Activity {
+    private static final String URL = "http://127.0.0.1:" + PhpService.PORT + "/";
     private WebView web;
     private TextView status;
+    private int retries;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -27,7 +32,6 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         web = new WebView(this);
         status = new TextView(this);
-        status.setText("Démarrage de Mikhmon…");
         status.setGravity(Gravity.CENTER);
         status.setPadding(40, 40, 40, 40);
         ViewGroup.LayoutParams full = new ViewGroup.LayoutParams(
@@ -44,15 +48,38 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         web.setWebViewClient(new WebViewClient() {
-            @Override public void onPageFinished(WebView v, String url) { status.setVisibility(android.view.View.GONE); }
+            @Override public void onPageFinished(WebView v, String url) {
+                if (url != null && url.startsWith("http://127.0.0.1")) status.setVisibility(View.GONE);
+            }
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (!r.isForMainFrame()) return;
+                if (retries++ < 15) {
+                    v.postDelayed(() -> v.loadUrl(URL), 1500);
+                } else {
+                    showError("Connexion au serveur refusée.");
+                }
+            }
         });
+        status.setOnClickListener(v -> start());
 
         Intent svc = new Intent(this, PhpService.class);
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc); else startService(svc);
+        start();
+    }
 
+    private void showError(String msg) {
+        status.setVisibility(View.VISIBLE);
+        status.setText(msg + "\n\n" + PhpService.lastLog(this) + "\n\n(Touchez l'écran pour réessayer)");
+    }
+
+    /** Attend que le serveur accepte les connexions (jusqu'à 2 minutes), puis charge la page. */
+    private void start() {
+        retries = 0;
+        status.setVisibility(View.VISIBLE);
+        status.setText("Démarrage de Mikhmon…\n(le premier lancement peut durer une minute)");
         new Thread(() -> {
             boolean ok = false;
-            for (int i = 0; i < 100 && !ok; i++) {
+            for (int i = 0; i < 400 && !ok; i++) {
                 try (Socket sock = new Socket()) {
                     sock.connect(new InetSocketAddress("127.0.0.1", PhpService.PORT), 300);
                     ok = true;
@@ -62,8 +89,7 @@ public class MainActivity extends Activity {
             }
             final boolean up = ok;
             runOnUiThread(() -> {
-                if (up) web.loadUrl("http://127.0.0.1:" + PhpService.PORT + "/");
-                else status.setText("Le serveur n'a pas démarré.\n\n" + PhpService.lastLog(this));
+                if (up) web.loadUrl(URL); else showError("Le serveur n'a pas démarré.");
             });
         }).start();
     }
