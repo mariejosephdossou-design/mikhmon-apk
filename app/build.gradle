@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'bj.lcprest.mikhmon'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'bj.lcprest.mikhmon'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    // libphp.so doit être extrait sur le disque pour pouvoir être exécuté
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += '**/libphp.so' } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

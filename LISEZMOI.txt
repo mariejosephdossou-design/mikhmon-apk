@@ -1,0 +1,18 @@
+MIKHMON AI1 v1.0 - Projet APK Android autonome (LCPREST)
+
+L'APK embarque PHP et Mikhmon : aucune autre application n'est nécessaire.
+Il se compile gratuitement avec GitHub Actions (rien à installer sur votre PC).
+
+1. Créez un compte sur github.com puis un dépôt (bouton "New repository", nom : mikhmon-apk).
+2. Décompressez ce ZIP. Dans le dépôt : "Add file" > "Upload files", puis glissez
+   TOUT le contenu du dossier Mikhmon_AI1_APK, y compris le dossier ".github" (caché).
+   Cliquez "Commit changes".
+3. Onglet "Actions" : la compilation démarre seule (ou "Construire l'APK" > "Run workflow").
+   Comptez 5 à 10 minutes.
+4. Ouvrez l'exécution terminée, section "Artifacts" : téléchargez "Mikhmon_AI1_v1.0_apk".
+   Décompressez, vous obtenez app-debug.apk. Copiez-le sur le téléphone et installez-le
+   (autorisez "installer des applications inconnues").
+5. En cas d'échec, copiez-moi le message d'erreur rouge de l'onglet Actions.
+
+Limites : téléphones 64 bits (arm64) uniquement ; routeurs à joindre par adresse IP ;
+le chargement d'un logo (envoi de fichier) n'est pas encore pris en charge dans l'application.
